@@ -9,6 +9,8 @@ RawFRRConfig позволяет попробовать сохранить hostSe
 `kube-ovn-attachments.yaml` — только метаданные Kube-OVN.
 Native hostSession и завершающая RawFRRConfig policy показаны в
 [отрицательном воспроизводителе](../../../hack/openperouter/hostsession-reload/README.md).
+Расширенная [матрица AF-cancellation и альтернатив](../../../hack/openperouter/hostsession-reload/candidates/README.md)
+также не прошла полный контракт; её snippets не являются рабочими deployment-примерами.
 Читайте [порядок перехода и ограничения](../netlink-routes.md).
 
 

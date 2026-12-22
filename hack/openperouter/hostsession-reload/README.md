@@ -1,6 +1,8 @@
 # Native hostSession + trailing RawFRRConfig: failed reload contract
 
 This is a negative FRR compatibility reproducer, not a deployable bootstrap.
+The [2026-11-26 candidate matrix](candidates/README.md) tests AF cancellation
+and further alternatives. None passed the full acceptance gate.
 Source: OpenPERouter `Mac_setings_for_l2vni_and_l3vni`, commit
 `60a1285935b10eb0b1cf07e4533faefedde3d4d3`; FRR image
 `quay.io/frrouting/frr:10.6.0`, as pinned in that source's Dockerfile.
@@ -31,15 +33,17 @@ network statements. Kube-OVN does not install or manage this FRR configuration.
 `renderer-main.go.txt` invokes the original IPAM and `frr.ApplyConfig` in an
 extracted copy of the pinned source. It constructs the minimal dual-stack
 L3VNIConfig inputs following the conversion above; it does not invoke the full
-controller/conversion pipeline. Only hostname is normalized to
-`hostsession-lab`. `before.conf` is generated without RawConfig, `after.conf`
+controller/conversion pipeline. Hostname is normalized to `hostsession-lab`;
+trailing spaces and empty lines at EOF are removed, with one final newline.
+`before.conf` is generated without RawConfig, `after.conf`
 with `raw.conf` appended. No generated positive neighbor commands are edited.
-Generated fixtures retain the renderer's whitespace, including trailing spaces.
+No FRR commands or their order are changed by whitespace normalization.
 Explicit RT/RD are omitted in this minimal reproducer to isolate reload ordering.
 
 The native input fragment is in `native-hostsession.yaml`; the corresponding
 Kubernetes RawFRRConfig example is `rawfrrconfig-node11.yaml` (node-a/index 11).
-It is an external owner's CR, not a claim of offline systemd bootstrap support.
+It is an external owner's CR. Native static input also supports `rawfrrconfigs`;
+see the candidate matrix for the audited source and its input shape.
 This probe uses a dummy attachment in a disposable namespace solely for FRR
 address/RIB controls.
 It does **not** test native veth creation, Kube-OVN dataplane, or replace the
@@ -67,9 +71,12 @@ containers, with no host network namespace or daemon sockets mounted. The script
 uses its own empty Docker client configuration. Supply Docker access through
 the lab's normal sudo mechanism if needed. Never run probe.sh on the host.
 
-Both modes boot via `vtysh -b`, then run three normal test/reload pairs and
+The cold/transition modes boot via `vtysh -b`, then run three normal test/reload pairs and
 restart zebra/bgpd with the same integrated configuration. `cold` boots the
 candidate directly; `reload` first boots the generated positive controls.
+The additional `empty` mode applies the candidate to empty FRR via normal reload.
+The optional second argument to run.sh selects a separately generated candidate
+directory; the third enables TCP observation. All requested modes must complete.
 Probe collection can complete successfully after failed reload commands;
 `check.py` makes the overall run fail on any such status. It also checks
 positive controls, sampled removal of local neighbors/attachment RIB entries,

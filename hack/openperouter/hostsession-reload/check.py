@@ -7,10 +7,28 @@ import re
 import sys
 
 
-def check_results(root):
+def check_results(root, modes=("cold", "reload")):
     errors = []
-    for mode in ("cold", "reload"):
+    for mode in modes:
         directory = root / mode
+        early_samples = ["restart-early"]
+        if mode == "cold":
+            early_samples.append("boot")
+        for sample in early_samples:
+            for family, prefix in ((4, "169.254.16.13/32"), (6, "fd00:16::d/128")):
+                path = directory / f"{sample}-rib{family}.json"
+                if path.exists() and prefix in json.loads(path.read_text()).get("routes", {}):
+                    errors.append(f"{mode}/{sample}: transient attachment {prefix} in BGP RIB")
+        if (directory / "observer-ready").exists():
+            events = [json.loads(line) for line in (directory / "tcp179.jsonl").read_text().splitlines()]
+            starts = [event for event in events if event["targetPort"] == 179
+                      and event["flags"] & 2 and not event["flags"] & 16]
+            if mode == "reload":
+                for peer in ("169.254.16.13", "fd00:16::d"):
+                    if not any(event["phase"] == "boot" and event["target"] == peer for event in starts):
+                        errors.append(f"reload: TCP observer positive control missing for {peer}")
+            if any(mode != "reload" or event["phase"] != "boot" for event in starts):
+                errors.append(f"{mode}: local TCP/179 attempt observed during candidate application")
         rows = [line.split("\t") for line in (directory / "status.tsv").read_text().splitlines()]
         if len(rows) != 3 or [row[0] for row in rows] != ["1", "2", "3"]:
             errors.append(f"{mode}: expected exactly three reload attempts")
@@ -55,10 +73,13 @@ def check_results(root):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("usage: python3 check.py RESULTS_DIR")
+    if len(sys.argv) < 2:
+        sys.exit("usage: python3 check.py RESULTS_DIR [cold reload empty]")
     try:
-        failures = check_results(Path(sys.argv[1]))
+        modes = sys.argv[2:] or ("cold", "reload")
+        if any(mode not in ("cold", "reload", "empty") for mode in modes):
+            sys.exit("unknown probe mode")
+        failures = check_results(Path(sys.argv[1]), modes)
     except (OSError, ValueError, IndexError) as error:
         sys.exit(f"INCOMPLETE results: {error}")
     if failures:

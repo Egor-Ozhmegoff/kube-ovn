@@ -1,3 +1,142 @@
+# Повторная проверка конфигурационных вариантов: 2026-11-26
+
+**Совместимость не доведена до рабочего состояния. Ни один проверенный вариант
+не удовлетворяет всему контракту; подготовка обновления нод пока недопустима.**
+Runtime Kube-OVN, запрет native hostSession и обязательные metadata не изменены.
+Это результаты исследования и исправление воспроизводителя/отчёта, не реализация
+совместимости. API/CRD/clients/charts, GoBGP, subnet routes, L2, PE defaults и
+VXLAN dataplane не менялись.
+
+База задачи установлена заново: `openperouter@0bc4574bfe56c669b078b85b3b2f3e2e57579b59`,
+staged/unstaged/untracked в начале отсутствовали. Инструкции AGENTS.md и
+CODE_STYLE.md прочитаны; отдельный contributing guide в Kube-OVN не найден.
+В OpenPERouter прочитаны AGENTS.md, CODING_STYLE.md и contributing/AI guidelines.
+Контракт проверен через `git show` commit `60a1285935b10eb0b1cf07e4533faefedde3d4d3`.
+Его checkout в начале: `unreachable-route@7eefcbf4c7c2262f044d6ac8945578e425ca020d`
+с пятью изменёнными файлами; этот checkout не редактировали и не переключали.
+
+## Проверенные варианты
+
+Inputs и подробные команды: [матрица B–H](../../hack/openperouter/hostsession-reload/candidates/README.md).
+Все full configs получены оригинальным IPAM/renderer закреплённого исходника
+во временной копии, затем повторно сгенерированы и побайтно сравнены. Нормализуются
+только hostname, trailing spaces и пустые строки EOF, порядок команд сохраняется.
+Native conversion проверена по коду; harness не выполняет полный controller.
+
+В таблице каждая ячейка содержит три пары `--test/--reload` FRR 10.6.0.
+Cold — integrated boot, transition — переход с сгенерированной старой конфигурации,
+empty — первое применение через штатный reloader к пустому FRR.
+
+| Вариант | Cold | Transition | Empty | Причина отказа |
+| --- | --- | --- | --- | --- |
+| B: все AF `no activate`/`no route-map` перед `no neighbor` | 0/1, 0/1, 0/1 | 0/1, 0/1, 0/1 | 0/1, 0/1, 0/1 | Reloader группирует router deletion раньше AF; ошибаются и положительные, и отрицательные AF-команды |
+| C: B с полной формой `no neighbor … remote-as` | 0/1, 0/1, 0/1 | 0/1, 0/1, 0/1 | 0/1, 0/1, 0/1 | Та же ошибка порядка |
+| D: B в ASDOT-контексте `0.64514` | 0/1, 0/1, 0/1 | 0/1, 0/1, 0/1 | 0/1, 0/1, 0/1 | Отмена AF происходит после удаления peer |
+| E: удалить tenant BGP и создать заново в ASDOT | 0/0, 0/0, 1/1 | 0/0, 1/1, 1/1 | 0/0, 1/1, 1/1 | Даже после нулевых кодов остаются локальные соседи и attachment network/RIB записи |
+| F: ASDOT + сокращённое удаление peer/network | 0/0, 0/0, 0/0 | 0/1, 0/0, 0/0 | 0/0, 0/0, 0/0 | Первый переход: повторный `no network` даёт `Can't find static route specified`; также есть ранние attachment RIB записи |
+| G: удалить оба unicast AF и восстановить redistribution | Boot exit 2, reload не начат | Не запускался после boot rejection | 1/1, 1/1, 1/1 в отдельном предварительном probe | `no address-family ipv4/ipv6 unicast` — Unknown command; restart не подтверждён |
+| H: F с парой `network`/`no network` | 0/0, 0/0, 0/0 | 0/0, 0/0, 0/0 | 0/0, 0/0, 0/0 | В ранних boot/restart снимках присутствуют attachment IPv4 /32 и IPv6 /128; /32 также встречается после reload |
+
+У B–F/H после трёх reload выполнен restart FRR с тем же сгенерированным файлом.
+Сняты running-config и BGP RIB обоих семейств. У G collector честно останавливается
+на ошибке boot; пропущенные стадии не считаются пройденными. Original candidate A
+сохранён вместе с прежним отрицательным результатом; как новое решение он не
+повторялся. Случаи с нулевым кодом и неправильным состоянием checker возвращает
+как FAIL. Последующие успешные reload F не оправдывают первый неуспешный переход.
+
+## Причина и пределы наблюдений
+
+В `frr-reload.py` функции `Config.load_contexts/save_contexts` и `Context.add_lines`
+сохраняют положительные и отрицательные команды, группируя повторные router/AF
+контексты. Они не вычисляют effective configuration. Reload выполняет два
+прохода и на втором дописывает additions первого. Поэтому отрицательная команда
+в конце исходного файла не гарантирует ни порядок применения, ни идемпотентность.
+OpenPERouter `internal/frrconfig/frrconfig.go:Update` возвращает ненулевой status;
+игнорирование этой ошибки не использовалось.
+
+У H устранена ошибка CLI, но не промежуточные attachment RIB записи. Это
+наблюдение снято до задержки observer: поздний чистый running-config не отменяет
+раннего присутствия `169.254.16.13/32` и `fd00:16::d/128`. Debug-лог дополнительно
+фиксирует создание/удаление обоих peer-объектов. Эти факты сами по себе **не
+доказывают** передачу TCP SYN или BGP UPDATE во внешнюю фабрику.
+
+Финальный packet observer H прошёл IPv4/IPv6 положительный контроль: старая
+конфигурация отправила SYN к обоим локальным соседям. В наблюдаемых фазах
+кандидата SYN не зафиксированы; ожидание после boot/restart составляло 15 секунд.
+Это ограниченное наблюдение, не гарантия отсутствия попыток при любом расписании.
+Checker завершился с кодом 1 из-за attachment RIB записей, несмотря на нулевые
+коды всех девяти пар test/reload. Capture и снимки: `h-observed-final/`.
+Ранние попытки с
+коротким ожиданием не увидели даже контрольные SYN и не являются доказательством
+отсутствия пиринга. Диагностическая попытка с ожиданием после загрузки увидела
+контрольные SYN обоих семейств, но остановилась на неподдерживаемом `show vrf json`;
+она не считается полным candidate-прогоном.
+
+Реального внешнего Established EVPN peer в этой fixture нет. Сохранение его
+declaration не доказывает работу external BGP/export. Native hostSession veth
+lifecycle, реальное IPv4/IPv6 kernel redistribution и withdrawal через него,
+transient UPDATE во внешнюю сеть и Cisco/KubeVirt E2E остаются непроверенными.
+В measuring fixture veth существует только внутри одноразового контейнера;
+это не обход native ownership. Не найден **проверенный** механизм, удовлетворяющий
+всем требованиям; невозможность всех мыслимых конфигураций не утверждается.
+
+## Whitespace и воспроизводимость
+
+Претензия к прежнему отчёту подтверждена: `git diff --check ff59ff64..0bc4574b`
+возвращает 2, указывая trailing spaces в before/after.conf и пустую строку EOF.
+Прежнее утверждение PASS исправлено в исторической таблице ниже. Тогда пустой
+tracked diff не проверял untracked fixtures, а staging проверялся с исключениями.
+
+Теперь генератор удаляет только незначащий whitespace и добавляет одну финальную
+newline. Нормализованы оба fixtures A; команды и отрицательный результат A
+сохранены. A и каждый B–H повторно сгенерированы и сравнены побайтно.
+Проверяются именно изменения: `git diff --check 0bc4574b`, `git diff --check ff59ff64`,
+а также обычный unstaged и staged diff. Проверки проходят без whitespace exceptions.
+Новые файлы дополнительно проверяются отдельно, поскольку untracked не входят
+в git diff. После проверки относящиеся к задаче файлы добавлены в index по просьбе
+пользователя; staged diff также проверяется без исключений.
+
+## Выполненные проверки и deployment
+
+- Полный `make lint`: PASS — штатные gen-crd/verify-crd, golangci-lint 2.15.0
+  (0 issues), modernize. Go 1.27.4, Linux target, host-native generators на macOS;
+  без пропуска verify-crd. CRD drift отсутствует, clients не генерировались.
+- Linux `go test -race ./pkg/daemon -run OpenPERouter -count=1`: PASS,
+  включает существующие classification/snapshot/timeout regressions.
+- Linux `go test -race ./pkg/openperouter/... ./pkg/ovsdb/client -count=1`: PASS;
+  opt-in privileged host/packet suites этим запуском не включались.
+- Linux OVS race с `-run 'LocalBinding|Reflection|RARP|Chassis'`: PASS.
+- Отдельный privileged `TestOpenPERouterScopedFailureLinux` с race: PASS,
+  сохранение links/routes/guards A при отказах B. OVS rows stubbed.
+- SHA256 текущих Go-исходников pkg/versions и go.mod/go.sum совпали с Linux-копией
+  до повторного тестирования. Исходники mounted read-only, `GOPROXY=off`.
+- Bash syntax, Python compile, gofmt, повторная генерация, diff checks: PASS.
+  Полный make ut и Cisco/KubeVirt E2E в этой задаче не запускались.
+
+Логи/снимки сохранены под gitignore в `results/hostsession-candidates-20261126/`.
+Все сетевые эксперименты — новые `--rm --network none` контейнеры на
+**10.64.244.143**, privileged только для namespace/VRF/packet fixture.
+Живой кластер, host network namespace, OpenPERouter и k8s-kubeovn не менялись.
+Commit/push не выполнялись. Изменения воспроизводителя и документации staged
+по просьбе пользователя; ignored результаты экспериментов не добавлялись.
+На финальной проверке OpenPERouter HEAD и ветка прежние, но modified-файлов
+уже семь: дополнительно изменены `srv6_isolation_integration_test.go` и
+`srv6_staging_integration_test.go`. Это изменения вне данной работы.
+
+Existing static API поддерживает `rawfrrconfigs` (`api/static/config.go` и
+`static_configuration_reader.go`), поэтому новый attachment-only API не объявляется
+обязательным. Но ни один tested payload не готов к deployment. До подтверждения
+контракта **не включать интеграцию и не готовить обновление нод как рабочее**.
+После его подтверждения потребуется согласовать `openperouter.enabled`,
+`openperouter.bootstrapDir`, `openperouter.namespacePath`,
+`networking.API_SERVER_HOST/PORT`, per-node pools/index и внешний prefix+metric
+export/import policy. Bare redistribute kernel, локальный BGP, оставленный Idle
+или shutdown peer и unmanaged production veth не являются заменами требований.
+Переход со старого BGP runtime требует остановки publishers и закрытых attachments;
+безопасный mixed-version rolling upgrade не подтверждён.
+
+---
+
 # Проверка hostSession + RawFRRConfig: 2026-11-25
 
 База Kube-OVN: `openperouter@ff59ff64217543cd494c55888afe43bd02d2ce19`.
@@ -69,7 +208,7 @@ Checker отклоняет ненулевой reload даже при желае�
 | Linux OVS race | **PASS**, `go test -race ./pkg/ovs -run 'LocalBinding\|Reflection\|RARP\|Chassis' -count=1` |
 | Kernel scoped-failure component | **PASS**, `KUBE_OVN_SUBNET_ISOLATION_LAB=true go test -race ./pkg/daemon -run '^TestOpenPERouterScopedFailureLinux$' -count=1 -v`; privileged network-none container, реальные links/routes/guards и SB reads, OVS rows stubbed |
 | Source identity | **PASS**, SHA256 всех tracked Go-файлов pkg/versions и go.mod/go.sum совпали с ранее разрешённой Linux-копией перед тестами |
-| Shell/fixtures/diff | **PASS**, bash -n, RawFRRConfig payload совпадает с raw.conf, gofmt; обе git diff --check |
+| Shell/fixtures/diff | bash -n, RawFRRConfig payload и gofmt прошли. Прежнее утверждение PASS обеих whitespace-проверок было неточным: новые fixtures тогда были untracked, а при staging проверялись с исключениями. `git diff --check ff59ff64..0bc4574b` возвращает 2 из-за trailing spaces и пустой строки EOF. Исправление нормализации и проверка совокупного diff описаны в этапе 2026-11-26 |
 | Полный make ut / Cisco/KubeVirt E2E | Не запускались в этой работе |
 
 Linux tests выполнялись с read-only исходниками и `GOPROXY=off`, без сети

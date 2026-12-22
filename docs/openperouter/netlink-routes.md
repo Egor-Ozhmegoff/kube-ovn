@@ -163,6 +163,11 @@ Local metadata не создаёт veth и не может устранить э
 Исходники, native hostSession, RawFRRConfig payload и команды воспроизведения:
 [hostsession-reload](../../hack/openperouter/hostsession-reload/README.md).
 Его файлы — отрицательный эксперимент, не готовый bootstrap.
+Дополнительная [матрица 2026-11-26](../../hack/openperouter/hostsession-reload/candidates/README.md)
+проверяет явную отмену AF-команд и альтернативы. Она также не дала принятого
+контракта: даже вариант с нулевыми reload-кодами оставлял attachment /32 в RIB.
+Native bootstrap поддерживает `rawfrrconfigs`; наличие этого поля не устраняет
+показанные ошибки применения и промежуточного BGP-состояния.
 
 FRR 10.6.0 классифицирует protocol 203 как `kernel`. Реальный lab показал:
 Linux priority `0x4cXXXXXX` zebra отображает как **distance 76**, metric
