@@ -956,6 +956,21 @@ func (c *Controller) prepareOvnSubnet(ctx context.Context, subnet *kubeovnv1.Sub
 
 	gateway := subnet.Spec.Gateway
 	var gatewayMAC string
+	if subnet.Spec.ExternalVXLAN != nil {
+		if err := util.ValidateExternalVXLANSubnet(*subnet); err != nil {
+			return nil, c.recordResourceError(subnet, "InvalidExternalVXLAN", err)
+		}
+		if err := util.ValidateExternalVXLANMembership(subnet.Spec.ExternalVXLAN, vpc.Spec.ExternalVXLAN); err != nil {
+			if withdrawErr := c.OVNNbClient.ReconcileExternalVXLANSwitch(subnet.Name, nil); withdrawErr != nil {
+				err = errors.Join(err, withdrawErr)
+			}
+			return nil, c.recordResourceError(subnet, "InvalidExternalVXLAN", err)
+		}
+		if err := c.validateExternalVXLANVNI(subnet.Spec.ExternalVXLAN.VNI, subnet.Name, ""); err != nil {
+			return nil, c.recordResourceError(subnet, "ExternalVXLANConflict", err)
+		}
+		gatewayMAC = subnet.Spec.ExternalVXLAN.GatewayMAC
+	}
 	if subnet.Status.U2OInterconnectionIP != "" && subnet.Spec.U2OInterconnection {
 		gateway = subnet.Status.U2OInterconnectionIP
 		gatewayMAC = subnet.Status.U2OInterconnectionMAC
@@ -986,6 +1001,16 @@ func (c *Controller) prepareOvnSubnet(ctx context.Context, subnet *kubeovnv1.Sub
 	}
 
 	if needRouter {
+		if subnet.Spec.ExternalVXLAN != nil || subnet.Status.ExternalVXLAN {
+			var evpn *kubeovnv1.ExternalVXLAN
+			if subnet.Spec.ExternalVXLAN != nil && len(vpc.Status.ExternalVXLANReadyNodes) != 0 {
+				evpn = subnet.Spec.ExternalVXLAN
+			}
+			if err := c.OVNNbClient.ReconcileExternalVXLANSwitch(subnet.Name, evpn); err != nil {
+				return nil, c.recordResourceError(subnet, "ReconcileExternalVXLANFailed", err)
+			}
+			subnet.Status.ExternalVXLAN = evpn != nil
+		}
 		routerPortName := ovs.LogicalRouterPortName(vpc.Status.Router, subnet.Name)
 		if err := c.recordSubnetGatewayMACWithContext(ctx, subnet, routerPortName); err != nil {
 			return nil, c.recordResourceError(subnet, "UpdateGatewayMACStatusFailed", err)

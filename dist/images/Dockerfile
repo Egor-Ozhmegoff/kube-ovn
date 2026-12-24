@@ -39,6 +39,7 @@ COPY --chmod=0644 licenses /usr/share/doc/kube-ovn/licenses
 
 COPY --from=setcap /kube-ovn /kube-ovn
 RUN setcap CAP_NET_ADMIN,CAP_NET_BIND_SERVICE+eip "$(readlink -f "$(which ovs-vswitchd)")" && \
+    setcap CAP_NET_ADMIN+eip "$(readlink -f "$(which ovn-controller)")" && \
     test "$(getcap /kube-ovn/kube-ovn-tproxy)" = "/kube-ovn/kube-ovn-tproxy cap_sys_admin=ep" && \
     test "$(getcap /kube-ovn/kube-ovn)" = "" && \
     test "$(getcap /kube-ovn/kube-ovn-acl-sample)" = "" && \

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net"
 	"reflect"
@@ -23,6 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	kubeovnv1 "github.com/kubeovn/kube-ovn/pkg/apis/kubeovn/v1"
+	"github.com/kubeovn/kube-ovn/pkg/ovs"
 	"github.com/kubeovn/kube-ovn/pkg/ovsdb/ovnnb"
 	"github.com/kubeovn/kube-ovn/pkg/util"
 )
@@ -59,6 +61,7 @@ func (c *Controller) enqueueUpdateVpc(oldObj, newObj any) {
 		!reflect.DeepEqual(oldVpc.Spec.StaticRoutes, newVpc.Spec.StaticRoutes) ||
 		!reflect.DeepEqual(oldVpc.Spec.PolicyRoutes, newVpc.Spec.PolicyRoutes) ||
 		!reflect.DeepEqual(oldVpc.Spec.VpcPeerings, newVpc.Spec.VpcPeerings) ||
+		!reflect.DeepEqual(oldVpc.Spec.ExternalVXLAN, newVpc.Spec.ExternalVXLAN) ||
 		kubeOvnAnnotationsChanged(oldVpc.Annotations, newVpc.Annotations) ||
 		!slices.Equal(oldVpc.Spec.ExtraExternalSubnets, newVpc.Spec.ExtraExternalSubnets) ||
 		oldVpc.Spec.EnableExternal != newVpc.Spec.EnableExternal ||
@@ -157,6 +160,11 @@ func (c *Controller) handleDelVpc(vpc *kubeovnv1.Vpc) (retErr error) {
 		}
 	}
 
+	if vpc.Spec.ExternalVXLAN != nil || vpc.Status.ExternalVXLAN {
+		if err := c.OVNNbClient.ReconcileExternalVXLANRouter(vpc.Name, nil, nil); err != nil {
+			return err
+		}
+	}
 	if err := c.deleteVpcRouter(vpc.Status.Router); err != nil {
 		klog.Error(err)
 		return err
@@ -308,9 +316,20 @@ func (c *Controller) handleAddOrUpdateVpc(key string) (retErr error) {
 		}
 	}
 
-	if err = c.createVpcRouter(key, learnFromARPRequest); err != nil {
+	originalStatus := vpc.Status.DeepCopy()
+	if err := c.validateExternalVXLANVpc(vpc); err != nil {
+		return c.recordResourceError(vpc, "InvalidExternalVXLAN", err)
+	}
+	gateway, err := c.selectExternalVXLANGateway(vpc)
+	if err != nil {
+		return err
+	}
+	if err = c.createVpcRouter(key, learnFromARPRequest, vpc.Spec.ExternalVXLAN, gateway); err != nil {
 		klog.Errorf("failed to create vpc router for vpc %s: %v", key, err)
 		return err
+	}
+	if err := c.reconcileExternalVXLANVpc(vpc, gateway); err != nil {
+		return c.recordResourceError(vpc, "ReconcileExternalVXLANFailed", err)
 	}
 
 	var newPeers []string
@@ -580,12 +599,12 @@ func (c *Controller) handleAddOrUpdateVpc(key string) (retErr error) {
 		return err
 	}
 
-	originalStatus := vpc.Status.DeepCopy()
 	vpc.Status.Subnets = vpcSubnets
 	vpc.Status.DefaultLogicalSwitch = defaultSubnet
 	vpc.Status.Router = key
 	vpc.Status.Standby = true
 	vpc.Status.VpcPeerings = newPeers
+	vpc.Status.ExternalVXLAN = vpc.Spec.ExternalVXLAN != nil
 	vpc, err = c.patchVpcStatus(vpc, originalStatus)
 	if err != nil {
 		klog.Error(err)
@@ -1299,13 +1318,16 @@ func (c *Controller) getVpcSubnets(vpc *kubeovnv1.Vpc) (subnets []string, defaul
 }
 
 // createVpcRouter create router to connect logical switches in vpc
-func (c *Controller) createVpcRouter(lr string, learnFromARPRequest bool) error {
+func (c *Controller) createVpcRouter(lr string, learnFromARPRequest bool, externalVXLAN *kubeovnv1.ExternalVXLANGateway, gateway *ovs.ExternalVXLANRouterGateway) error {
 	lrOptions := map[string]string{
 		"mac_binding_age_threshold": "300",
 		"dynamic_neigh_routers":     "true",
 	}
 	if !learnFromARPRequest {
 		lrOptions["always_learn_from_arp_request"] = "false"
+	}
+	if gateway != nil {
+		maps.Copy(lrOptions, util.ExternalVXLANRouterOptions(externalVXLAN))
 	}
 	if err := c.OVNNbClient.CreateLogicalRouterWithOptions(lr, lrOptions); err != nil {
 		klog.Errorf("create or update logical router %s failed: %v", lr, err)

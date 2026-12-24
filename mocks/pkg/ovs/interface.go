@@ -508,6 +508,34 @@ func (mr *MockLogicalRouterMockRecorder) LogicalRouterUpdateLoadBalancers(lrName
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LogicalRouterUpdateLoadBalancers", reflect.TypeOf((*MockLogicalRouter)(nil).LogicalRouterUpdateLoadBalancers), varargs...)
 }
 
+// ReconcileExternalVXLANRouter mocks base method.
+func (m *MockLogicalRouter) ReconcileExternalVXLANRouter(lrName string, gateway *ovs.ExternalVXLANRouterGateway, config *v1.ExternalVXLANGateway) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReconcileExternalVXLANRouter", lrName, gateway, config)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ReconcileExternalVXLANRouter indicates an expected call of ReconcileExternalVXLANRouter.
+func (mr *MockLogicalRouterMockRecorder) ReconcileExternalVXLANRouter(lrName, gateway, config any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReconcileExternalVXLANRouter", reflect.TypeOf((*MockLogicalRouter)(nil).ReconcileExternalVXLANRouter), lrName, gateway, config)
+}
+
+// ReconcileExternalVXLANSwitch mocks base method.
+func (m *MockLogicalRouter) ReconcileExternalVXLANSwitch(lsName string, config *v1.ExternalVXLAN) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReconcileExternalVXLANSwitch", lsName, config)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ReconcileExternalVXLANSwitch indicates an expected call of ReconcileExternalVXLANSwitch.
+func (mr *MockLogicalRouterMockRecorder) ReconcileExternalVXLANSwitch(lsName, config any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReconcileExternalVXLANSwitch", reflect.TypeOf((*MockLogicalRouter)(nil).ReconcileExternalVXLANSwitch), lsName, config)
+}
+
 // UpdateLogicalRouter mocks base method.
 func (m *MockLogicalRouter) UpdateLogicalRouter(lr *ovnnb.LogicalRouter, fields ...any) error {
 	m.ctrl.T.Helper()
@@ -6004,6 +6032,34 @@ func (m *MockNbClient) ReconcileChassisTemplateVariables(chassis, prefix string,
 func (mr *MockNbClientMockRecorder) ReconcileChassisTemplateVariables(chassis, prefix, variables any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReconcileChassisTemplateVariables", reflect.TypeOf((*MockNbClient)(nil).ReconcileChassisTemplateVariables), chassis, prefix, variables)
+}
+
+// ReconcileExternalVXLANRouter mocks base method.
+func (m *MockNbClient) ReconcileExternalVXLANRouter(lrName string, gateway *ovs.ExternalVXLANRouterGateway, config *v1.ExternalVXLANGateway) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReconcileExternalVXLANRouter", lrName, gateway, config)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ReconcileExternalVXLANRouter indicates an expected call of ReconcileExternalVXLANRouter.
+func (mr *MockNbClientMockRecorder) ReconcileExternalVXLANRouter(lrName, gateway, config any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReconcileExternalVXLANRouter", reflect.TypeOf((*MockNbClient)(nil).ReconcileExternalVXLANRouter), lrName, gateway, config)
+}
+
+// ReconcileExternalVXLANSwitch mocks base method.
+func (m *MockNbClient) ReconcileExternalVXLANSwitch(lsName string, config *v1.ExternalVXLAN) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReconcileExternalVXLANSwitch", lsName, config)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ReconcileExternalVXLANSwitch indicates an expected call of ReconcileExternalVXLANSwitch.
+func (mr *MockNbClientMockRecorder) ReconcileExternalVXLANSwitch(lsName, config any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReconcileExternalVXLANSwitch", reflect.TypeOf((*MockNbClient)(nil).ReconcileExternalVXLANSwitch), lsName, config)
 }
 
 // ReconcileGatewayChassises mocks base method.
